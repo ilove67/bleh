@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SKYRIFT — 3D Platformer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; overflow: hidden; font-family: 'Courier New', monospace; }
+  #canvas { display: block; }
+  #ui {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 10;
+  }
+  #hud {
+    position: absolute; top: 24px; left: 24px;
+    color: #00ffcc; text-shadow: 0 0 10px #00ffcc;
+    font-size: 13px; letter-spacing: 0.1em; line-height: 1.8;
+  }
+  #score-display { font-size: 22px; font-weight: bold; }
+  #crosshair {
+    position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    width: 8px; height: 8px;
+    border: 1px solid rgba(0,255,204,0.6);
+    border-radius: 50%;
+  }
+  #screen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.85); pointer-events: all;
+    transition: opacity 0.5s;
+  }
+  #screen h1 {
+    font-size: clamp(40px, 8vw, 80px); letter-spacing: 0.3em;
+    color: #00ffcc; text-shadow: 0 0 30px #00ffcc, 0 0 60px #00ffaa;
+    margin-bottom: 12px;
+  }
+  #screen p { color: #aaa; letter-spacing: 0.15em; font-size: 14px; margin-bottom: 8px; }
+  #screen .controls { color: #555; font-size: 12px; margin-top: 20px; line-height: 2; text-align: center; }
+  #start-btn {
+    margin-top: 32px; padding: 14px 48px;
+    background: transparent; border: 1px solid #00ffcc;
+    color: #00ffcc; font-family: 'Courier New', monospace;
+    font-size: 14px; letter-spacing: 0.2em; cursor: pointer;
+    pointer-events: all;
+    transition: all 0.2s;
+    text-transform: uppercase;
+  }
+  #start-btn:hover { background: #00ffcc; color: #000; box-shadow: 0 0 20px #00ffcc; }
+  #message {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    color: #fff; font-size: 28px; letter-spacing: 0.2em;
+    text-shadow: 0 0 20px #fff; opacity: 0; transition: opacity 0.3s;
+    pointer-events: none;
+  }
+  .hidden { display: none !important; }
+  #mini-map {
+    position: absolute; bottom: 24px; right: 24px;
+    width: 120px; height: 120px;
+    border: 1px solid rgba(0,255,204,0.3);
+    background: rgba(0,0,0,0.5);
+  }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="ui">
+  <div id="hud" class="hidden">
+    <div id="score-display">⬡ 0</div>
+    <div id="lives-display">♥ ♥ ♥</div>
+    <div id="level-display">LEVEL 1</div>
+  </div>
+  <div id="crosshair" class="hidden"></div>
+  <div id="message"></div>
+  <canvas id="mini-map" class="hidden"></canvas>
+</div>
+<div id="screen">
+  <h1>SKYRIFT</h1>
+  <p>A NEON PLATFORMER</p>
+  <div class="controls">
+    WASD / ARROWS — MOVE &nbsp;|&nbsp; SPACE — JUMP<br>
+    DOUBLE SPACE — DOUBLE JUMP &nbsp;|&nbsp; COLLECT ALL GEMS
+  </div>
+  <button id="start-btn">START GAME</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ─── ENGINE SETUP ────────────────────────────────────────────────────────────
+const canvas = document.getElementById('canvas');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x050510);
+scene.fog = new THREE.FogExp2(0x050510, 0.03);
+
+const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 300);
+camera.position.set(0, 5, 10);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ─── LIGHTS ──────────────────────────────────────────────────────────────────
+const ambientLight = new THREE.AmbientLight(0x111133, 1.5);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0x00ffcc, 1.2);
+dirLight.position.set(10, 20, 10);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.near = 0.5;
+dirLight.shadow.camera.far = 200;
+dirLight.shadow.camera.left = -60;
+dirLight.shadow.camera.right = 60;
+dirLight.shadow.camera.top = 60;
+dirLight.shadow.camera.bottom = -60;
+scene.add(dirLight);
+
+const pointLights = [];
+const plColors = [0xff00ff, 0x00ffff, 0xff6600, 0x00ff66];
+plColors.forEach((c, i) => {
+  const pl = new THREE.PointLight(c, 2, 30);
+  pl.position.set(Math.sin(i * Math.PI / 2) * 20, 5, Math.cos(i * Math.PI / 2) * 20);
+  scene.add(pl);
+  pointLights.push(pl);
+});
+
+// ─── MATERIALS ───────────────────────────────────────────────────────────────
+const platformMat = new THREE.MeshStandardMaterial({ color: 0x0a0a2a, roughness: 0.3, metalness: 0.8 });
+const glowMat = (color) => new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.5, roughness: 0.2, metalness: 0.9 });
+const gemMat = new THREE.MeshStandardMaterial({ color: 0x00ffcc, emissive: 0x00ffcc, emissiveIntensity: 1.5, roughness: 0.1, metalness: 1 });
+const playerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x00ffcc, emissiveIntensity: 0.3, roughness: 0.3, metalness: 0.7 });
+const enemyMat = new THREE.MeshStandardMaterial({ color: 0xff2244, emissive: 0xff0000, emissiveIntensity: 0.5, roughness: 0.4 });
+
+// ─── LEVEL DATA ──────────────────────────────────────────────────────────────
+const LEVELS = [
+  {
+    platforms: [
+      {x:0, y:-1, z:0, w:12, h:0.8, d:12},
+      {x:10, y:1, z:0, w:6, h:0.8, d:6},
+      {x:18, y:3, z:4, w:5, h:0.8, d:5},
+      {x:14, y:5, z:12, w:6, h:0.8, d:6},
+      {x:4, y:7, z:16, w:5, h:0.8, d:5},
+      {x:-6, y:9, z:12, w:6, h:0.8, d:6},
+      {x:-14, y:11, z:6, w:5, h:0.8, d:5},
+      {x:-16, y:13, z:-4, w:6, h:0.8, d:6},
+      {x:-8, y:15, z:-10, w:7, h:0.8, d:7},
+      {x:4, y:17, z:-12, w:5, h:0.8, d:5},
+      {x:12, y:19, z:-6, w:6, h:0.8, d:6},
+      {x:8, y:21, z:2, w:4, h:0.8, d:4, goal:true},
+    ],
+    gems: [
+      {x:10,y:3,z:0},{x:18,y:5,z:4},{x:14,y:7,z:12},
+      {x:4,y:9,z:16},{x:-6,y:11,z:12},{x:-14,y:13,z:6},
+      {x:-16,y:15,z:-4},{x:-8,y:17,z:-10},{x:4,y:19,z:-12},
+      {x:12,y:21,z:-6}
+    ],
+    enemies: [
+      {x:10,y:2,z:0,range:2},{x:14,y:6,z:12,range:2.5},{x:-6,y:10,z:12,range:2},
+    ],
+    startPos: {x:0, y:2, z:0}
+  }
+];
+
+// ─── GAME STATE ──────────────────────────────────────────────────────────────
+const state = {
+  running: false, level: 0, score: 0, lives: 3,
+  gems: [], platforms: [], enemies: [], goalPlatform: null,
+  player: null, vel: new THREE.Vector3(),
+  onGround: false, jumps: 0, maxJumps: 2,
+  cameraAngle: 0, keys: {}, dead: false, invincible: 0,
+  particles: []
+};
+
+// ─── STARS ───────────────────────────────────────────────────────────────────
+(function buildStars() {
+  const geo = new THREE.BufferGeometry();
+  const pos = [];
+  for (let i = 0; i < 2000; i++) {
+    pos.push((Math.random()-0.5)*400, (Math.random()-0.5)*400, (Math.random()-0.5)*400);
+  }
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const mat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.3, transparent: true, opacity: 0.6 });
+  scene.add(new THREE.Points(geo, mat));
+})();
+
+// ─── BUILD LEVEL ─────────────────────────────────────────────────────────────
+function buildLevel(lvl) {
+  // Clear old
+  state.platforms.forEach(p => scene.remove(p));
+  state.gems.forEach(g => scene.remove(g.mesh));
+  state.enemies.forEach(e => scene.remove(e.mesh));
+  state.particles.forEach(p => scene.remove(p.mesh));
+  state.platforms = []; state.gems = []; state.enemies = []; state.particles = [];
+
+  const data = LEVELS[lvl];
+
+  data.platforms.forEach(p => {
+    const geo = new THREE.BoxGeometry(p.w, p.h, p.d);
+    const mat = p.goal ? glowMat(0xffcc00) : platformMat.clone();
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(p.x, p.y, p.z);
+    mesh.receiveShadow = true;
+    mesh.castShadow = true;
+    mesh.userData = { w: p.w, h: p.h, d: p.d, goal: !!p.goal };
+    scene.add(mesh);
+    state.platforms.push(mesh);
+    if (p.goal) state.goalPlatform = mesh;
+
+    // Edge glow strips
+    const eGeo = new THREE.EdgesGeometry(geo);
+    const eMat = new THREE.LineBasicMaterial({ color: p.goal ? 0xffcc00 : 0x00ffcc, linewidth: 1 });
+    const edges = new THREE.LineSegments(eGeo, eMat);
+    mesh.add(edges);
+  });
+
+  data.gems.forEach(g => {
+    const geo = new THREE.OctahedronGeometry(0.35, 0);
+    const mesh = new THREE.Mesh(geo, gemMat.clone());
+    mesh.position.set(g.x, g.y + 0.5, g.z);
+    mesh.castShadow = true;
+    scene.add(mesh);
+    state.gems.push({ mesh, collected: false, baseY: g.y + 0.5 });
+  });
+
+  data.enemies.forEach(e => {
+    const geo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+    const mesh = new THREE.Mesh(geo, enemyMat.clone());
+    mesh.position.set(e.x, e.y + 0.4, e.z);
+    mesh.castShadow = true;
+    const el = new THREE.PointLight(0xff0033, 1.5, 5);
+    mesh.add(el);
+    scene.add(mesh);
+    state.enemies.push({ mesh, baseX: e.x, baseZ: e.z, range: e.range, t: Math.random() * Math.PI * 2 });
+  });
+
+  // Player
+  if (!state.player) {
+    const pGeo = new THREE.CapsuleGeometry ? new THREE.CapsuleGeometry(0.3, 0.6, 4, 8) : new THREE.CylinderGeometry(0.3, 0.3, 0.9, 8);
+    const pMesh = new THREE.Mesh(pGeo, playerMat);
+    pMesh.castShadow = true;
+    const pLight = new THREE.PointLight(0x00ffcc, 1, 6);
+    pMesh.add(pLight);
+    scene.add(pMesh);
+    state.player = pMesh;
+  }
+  const sp = data.startPos;
+  state.player.position.set(sp.x, sp.y + 1, sp.z);
+  state.vel.set(0, 0, 0);
+  state.onGround = false;
+  state.jumps = 0;
+  state.dead = false;
+  state.invincible = 0;
+}
+
+// ─── PARTICLE SYSTEM ─────────────────────────────────────────────────────────
+function spawnParticles(pos, color = 0x00ffcc, count = 12) {
+  for (let i = 0; i < count; i++) {
+    const geo = new THREE.SphereGeometry(0.06, 4, 4);
+    const mat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 2 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    scene.add(mesh);
+    const vel = new THREE.Vector3(
+      (Math.random()-0.5)*5, Math.random()*4+1, (Math.random()-0.5)*5
+    );
+    state.particles.push({ mesh, vel, life: 1.0 });
+  }
+}
+
+// ─── INPUT ───────────────────────────────────────────────────────────────────
+window.addEventListener('keydown', e => {
+  state.keys[e.code] = true;
+  if ((e.code === 'Space') && state.running) {
+    e.preventDefault();
+    if (state.jumps < state.maxJumps) {
+      state.vel.y = 8;
+      state.jumps++;
+      spawnParticles(state.player.position.clone().add(new THREE.Vector3(0, -0.5, 0)), 0x00ffcc, 6);
+    }
+  }
+});
+window.addEventListener('keyup', e => { state.keys[e.code] = false; });
+
+// ─── COLLISION ───────────────────────────────────────────────────────────────
+function platformCollision() {
+  const p = state.player.position;
+  const r = 0.3;
+  let landed = false;
+  for (const plat of state.platforms) {
+    const pp = plat.position;
+    const hw = plat.userData.w / 2 + r;
+    const hd = plat.userData.d / 2 + r;
+    const top = pp.y + plat.userData.h / 2;
+    const bot = pp.y - plat.userData.h / 2;
+    const inX = p.x > pp.x - hw && p.x < pp.x + hw;
+    const inZ = p.z > pp.z - hd && p.z < pp.z + hd;
+    if (inX && inZ) {
+      if (state.vel.y <= 0 && p.y - 0.5 > bot && p.y - 0.5 < top + 0.2) {
+        p.y = top + 0.5;
+        state.vel.y = 0;
+        state.onGround = true;
+        state.jumps = 0;
+        landed = true;
+        if (plat.userData.goal) { nextLevel(); }
+      }
+    }
+  }
+  if (!landed) state.onGround = false;
+}
+
+function nextLevel() {
+  showMessage('LEVEL CLEAR!');
+  state.score += 500;
+  setTimeout(() => {
+    state.level = (state.level + 1) % LEVELS.length;
+    buildLevel(state.level);
+    updateHUD();
+  }, 2000);
+}
+
+function showMessage(txt, dur = 2000) {
+  const el = document.getElementById('message');
+  el.textContent = txt;
+  el.style.opacity = 1;
+  setTimeout(() => el.style.opacity = 0, dur);
+}
+
+// ─── HUD ─────────────────────────────────────────────────────────────────────
+function updateHUD() {
+  document.getElementById('score-display').textContent = `⬡ ${state.score}`;
+  document.getElementById('lives-display').textContent = '♥ '.repeat(state.lives).trim();
+  document.getElementById('level-display').textContent = `LEVEL ${state.level + 1}`;
+}
+
+// ─── MINI MAP ────────────────────────────────────────────────────────────────
+function drawMiniMap() {
+  const mc = document.getElementById('mini-map');
+  const ctx = mc.getContext('2d');
+  ctx.clearRect(0, 0, 120, 120);
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(0, 0, 120, 120);
+  const px = state.player.position.x, pz = state.player.position.z;
+  const scale = 2;
+  const ox = 60 - px * scale, oz = 60 - pz * scale;
+  state.platforms.forEach(p => {
+    ctx.fillStyle = p.userData.goal ? '#ffcc00' : '#003333';
+    ctx.strokeStyle = '#00ffcc';
+    ctx.lineWidth = 0.5;
+    const sx = p.position.x * scale + ox - p.userData.w * scale / 2;
+    const sz = p.position.z * scale + oz - p.userData.d * scale / 2;
+    ctx.fillRect(sx, sz, p.userData.w * scale, p.userData.d * scale);
+    ctx.strokeRect(sx, sz, p.userData.w * scale, p.userData.d * scale);
+  });
+  state.gems.forEach(g => {
+    if (g.collected) return;
+    ctx.fillStyle = '#00ffcc';
+    ctx.beginPath();
+    ctx.arc(g.mesh.position.x * scale + ox, g.mesh.position.z * scale + oz, 2, 0, Math.PI*2);
+    ctx.fill();
+  });
+  // Player dot
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(60, 60, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// ─── GAME LOOP ───────────────────────────────────────────────────────────────
+const clock = new THREE.Clock();
+let t = 0;
+
+function loop() {
+  requestAnimationFrame(loop);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  t += dt;
+
+  // Animate point lights
+  pointLights.forEach((pl, i) => {
+    pl.position.x = Math.sin(t * 0.3 + i * Math.PI / 2) * 25;
+    pl.position.z = Math.cos(t * 0.3 + i * Math.PI / 2) * 25;
+    pl.intensity = 1.5 + Math.sin(t * 2 + i) * 0.5;
+  });
+
+  if (!state.running) { renderer.render(scene, camera); return; }
+
+  const p = state.player.position;
+  const SPEED = 7, GRAVITY = -20;
+
+  // Input
+  let mx = 0, mz = 0;
+  if (state.keys['KeyA'] || state.keys['ArrowLeft']) mx -= 1;
+  if (state.keys['KeyD'] || state.keys['ArrowRight']) mx += 1;
+  if (state.keys['KeyW'] || state.keys['ArrowUp']) mz -= 1;
+  if (state.keys['KeyS'] || state.keys['ArrowDown']) mz += 1;
+
+  if (mx !== 0 || mz !== 0) {
+    const ang = Math.atan2(mx, mz) + state.cameraAngle;
+    const moveX = Math.sin(ang) * SPEED;
+    const moveZ = Math.cos(ang) * SPEED;
+    state.vel.x = moveX;
+    state.vel.z = moveZ;
+    // Face direction
+    state.player.rotation.y = -ang;
+  } else {
+    state.vel.x *= 0.8;
+    state.vel.z *= 0.8;
+  }
+
+  // Gravity
+  state.vel.y += GRAVITY * dt;
+  p.x += state.vel.x * dt;
+  p.y += state.vel.y * dt;
+  p.z += state.vel.z * dt;
+
+  platformCollision();
+
+  // Rotate player visually
+  state.player.rotation.z = state.vel.x * 0.03;
+
+  // Fall death
+  if (p.y < -20) {
+    state.lives--;
+    if (state.lives <= 0) {
+      state.lives = 3; state.score = 0;
+      showMessage('GAME OVER');
+    } else {
+      showMessage('OOPS!', 1000);
+    }
+    const sp = LEVELS[state.level].startPos;
+    p.set(sp.x, sp.y + 1, sp.z);
+    state.vel.set(0, 0, 0);
+    updateHUD();
+  }
+
+  // Invincibility
+  if (state.invincible > 0) {
+    state.invincible -= dt;
+    state.player.visible = Math.sin(t * 20) > 0;
+  } else {
+    state.player.visible = true;
+  }
+
+  // Gems
+  state.gems.forEach(g => {
+    if (g.collected) return;
+    g.mesh.rotation.y += dt * 2;
+    g.mesh.position.y = g.baseY + Math.sin(t * 2) * 0.2;
+    if (p.distanceTo(g.mesh.position) < 1.2) {
+      g.collected = true;
+      spawnParticles(g.mesh.position.clone(), 0x00ffcc, 16);
+      g.mesh.visible = false;
+      state.score += 100;
+      updateHUD();
+      showMessage('+100', 600);
+    }
+  });
+
+  // Enemies
+  state.enemies.forEach(e => {
+    e.t += dt * 1.5;
+    e.mesh.position.x = e.baseX + Math.sin(e.t) * e.range;
+    e.mesh.rotation.y += dt * 3;
+    if (state.invincible <= 0 && p.distanceTo(e.mesh.position) < 1.0) {
+      state.lives--;
+      state.invincible = 2.0;
+      state.vel.y = 5;
+      spawnParticles(p.clone(), 0xff2244, 12);
+      updateHUD();
+      if (state.lives <= 0) {
+        state.lives = 3; state.score = 0;
+        const sp = LEVELS[state.level].startPos;
+        p.set(sp.x, sp.y + 1, sp.z);
+        state.vel.set(0, 0, 0);
+        showMessage('GAME OVER');
+        updateHUD();
+      }
+    }
+  });
+
+  // Particles
+  for (let i = state.particles.length - 1; i >= 0; i--) {
+    const pt = state.particles[i];
+    pt.life -= dt * 1.5;
+    pt.vel.y -= 15 * dt;
+    pt.mesh.position.addScaledVector(pt.vel, dt);
+    pt.mesh.material.opacity = pt.life;
+    pt.mesh.material.transparent = true;
+    if (pt.life <= 0) { scene.remove(pt.mesh); state.particles.splice(i, 1); }
+  }
+
+  // Camera follow
+  const idealY = p.y + 5;
+  const idealDist = 10;
+  const cx = p.x - Math.sin(state.cameraAngle) * idealDist;
+  const cz = p.z - Math.cos(state.cameraAngle) * idealDist;
+  camera.position.x += (cx - camera.position.x) * 0.08;
+  camera.position.y += (idealY - camera.position.y) * 0.06;
+  camera.position.z += (cz - camera.position.z) * 0.08;
+  camera.lookAt(p.x, p.y + 1, p.z);
+
+  // Animate goal platform
+  if (state.goalPlatform) {
+    state.goalPlatform.rotation.y = t * 0.5;
+    state.goalPlatform.position.y = state.goalPlatform.userData.baseY || state.goalPlatform.position.y;
+  }
+
+  drawMiniMap();
+  renderer.render(scene, camera);
+}
+
+// ─── START ───────────────────────────────────────────────────────────────────
+document.getElementById('start-btn').addEventListener('click', () => {
+  document.getElementById('screen').classList.add('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  document.getElementById('crosshair').classList.remove('hidden');
+  document.getElementById('mini-map').classList.remove('hidden');
+
+  // Fix goal platform baseY
+  state.running = false;
+  buildLevel(0);
+  state.running = true;
+  updateHUD();
+  showMessage('GO!', 1000);
+});
+
+loop();
+</script>
+</body>
+</html>
